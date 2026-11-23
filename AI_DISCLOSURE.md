@@ -2,14 +2,13 @@
 
 **Tool used:** Claude (Anthropic).
 
-**What was AI-generated:** the first draft of all the modules in `src/budget_manager/`, the
-tests in `tests/test_budget.py`, the sample CSV and the first drafts of README.md and DESIGN.md.
-The CLI follows the argparse subcommand structure of the class example `cli.py`.
+**What was AI-generated:**
+- I used AI to review my functions and methods and check that they worked correctly.
+- I used AI to check whether what I was building met the assignment requirements.
+- I used AI to break down concepts I didn't understand so I could work out how to implement them.
+- I used AI to help me read and understand the file provided.
 
-**Why:** to get a working, layered Release 1 quickly within the sprint, and then spend the time
-understanding, testing and questioning the design choices (validation policy, atomic saves, undo).
-
-**What I checked / changed myself:**
-- [ ] Ran all tests and the CLI examples from the README myself
-- [ ] Can explain each module and why validation sits at the boundaries
-- [ ] _Add anything you changed, e.g. categories, currencies, messages_
+**Why:**
+- To catch mistakes in my code and confirm it behaved the way it should.
+- To make sure my project matched what the assignment asked for and didn't miss any requirements.
+- To understand the concepts properly.

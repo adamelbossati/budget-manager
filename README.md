@@ -1,66 +1,59 @@
 # Personal Budget Manager — Release 1
 
 A command-line budget manager: add, list, report, import and undo transactions, saved to a CSV file.
-Uses only the Python standard library (Python 3.10+).
+Standard library only. Managed with uv.
 
 ## Setup
-```bash
-cd budget-manager
-python --version        # 3.10 or newer, nothing to install
+```
+uv sync
 ```
 
 ## Run
-```bash
-python budget.py --help
-python budget.py add expense food 18.50                     # date defaults to today, currency to EUR
-python budget.py add income salary 1200 --date 2026-09-01
-python budget.py add income freelance 300 --currency USD
-python budget.py list                                        # or: list --kind expense --category food
-python budget.py summary                                     # totals + balance per currency
-python budget.py import data/sample_transactions.csv
-python budget.py undo                                        # removes the last transaction from the file
 ```
-Data is stored in `data/transactions.csv` (change it with `--file other.csv`).
+uv run python -m budget_manager.cli --help
+uv run python -m budget_manager.cli add expense food 18.50              # date = today, currency = EUR
+uv run python -m budget_manager.cli add income salary 1200 --date 2026-09-01
+uv run python -m budget_manager.cli add income freelance 300 --currency USD
+uv run python -m budget_manager.cli list --kind expense --category food
+uv run python -m budget_manager.cli summary
+uv run python -m budget_manager.cli import data/sample_transactions.csv
+uv run python -m budget_manager.cli undo
+```
+Data is stored in `data/transactions.csv` (change it with `--file`).
 
 ## Example
 ```
-$ python budget.py import data/sample_transactions.csv
+$ uv run python -m budget_manager.cli import data/sample_transactions.csv
 Imported 6 transaction(s).
-Rejected 8 row(s):
+Rejected 9 row(s):
   Row 5: amount must be > 0.
-  Row 6: unknown category 'gadgets'. Allowed: education, entertainment, food, ...
+  Row 6: unknown category 'gadgets'. Allowed: education, entertainment, ...
   Row 7: date must be YYYY-MM-DD, got '09/07/2026'.
   Row 8: has more columns than the header (unquoted comma, e.g. '12,50'? use 12.50).
   ...
-$ python budget.py summary
-[EUR] income 1200.00 | expense 723.79 | balance 476.21
-    rent               650.00
-    utilities           45.30
-    food                28.49
-[USD] income 300.00 | expense 0.00 | balance 300.00
+  Row 16: duplicate id T003.
 ```
 
 ## Test
-```bash
-python -m unittest discover tests -v
 ```
-Covers a normal add + summary, boundary amounts (0, negative, 0.01), unknown categories,
-ambiguous input (`12,50`, `09/07/2026`, `2026-02-30`), malformed CSV rows, the save/load
-round-trip, and undo after a reload.
+uv run python tests/test_budget.py
+```
+6 tests: a normal add + summary, amount boundaries (0, -5, 0.01), rejected inputs
+(unknown category, wrong date format, impossible date, `12,50`), a malformed CSV with row
+numbers, a save/load round trip, and undo after a reload.
 
 ## Validation rules
 | Field | Rule | Policy |
 |---|---|---|
-| id | `T` + 3+ digits | assigned automatically on add/import |
-| date | ISO `YYYY-MM-DD`, must be a real date | other formats rejected |
-| kind | `expense` or `income` | case/spaces cleaned, anything else rejected |
-| category | controlled list (see `models.py`) | unknown → rejected with the allowed list, never mapped to `other` |
-| amount | number > 0, max 2 decimals | `12,50`, `0`, `-5` rejected |
+| id | `T` + digits | given automatically; duplicates rejected on import |
+| date | ISO `YYYY-MM-DD`, real date | other formats rejected |
+| kind | `expense` or `income` | case and spaces cleaned, anything else rejected |
+| category | fixed list in `validation.py` | unknown → rejected, never mapped to `other` |
+| amount | number > 0 | `0`, `-5`, `12,50` rejected |
 | currency | `EUR`, `USD`, `GBP` | lowercase accepted, others rejected |
 
 ## Known limitations
-- No currency conversion: summaries are reported per currency, never mixed.
-- Amounts use `float`; fine for display at 2 decimals, but `Decimal` would be safer for accounting.
-- Undo removes the last transaction only (single level, no redo).
-- Single user; no file locking if two terminals write at the same time.
-- Imported rows get new IDs; IDs in the source file are only checked, not kept.
+- No currency conversion: totals are shown per currency.
+- Amounts are `float`; `Decimal` would be safer for money.
+- Undo removes only the last transaction (no redo).
+- Imported rows get new ids; ids in the source file are only checked for duplicates.
