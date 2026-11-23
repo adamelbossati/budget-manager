@@ -1,52 +1,63 @@
-"""Load and save transactions as CSV. No business rules and no printing here."""
+"""Load and save transactions as CSV. File contract: UTF-8, columns in FIELDS."""
 
 import csv
-import os
 from pathlib import Path
 
-from .models import FIELDS, Transaction
-from .validation import ValidationError, transaction_from_row
+from budget_manager.models import FIELDS, Transaction
 
 
-def read_rows(path: Path) -> tuple[list[Transaction], list[str]]:
-    """Read a CSV and return (valid transactions, error messages).
+def load(path: Path) -> tuple[list[Transaction], list[str]]:
+    """Read a CSV file.
 
-    Row numbers count the header as row 1, matching what a spreadsheet shows.
-    A missing file counts as an empty list.
+    Returns:
+        (valid transactions, error messages). Row numbers count the header as row 1.
+        A missing file gives two empty lists.
     """
-    path = Path(path)
     if not path.exists():
         return [], []
-    valid, errors = [], []
-    with open(path, newline="", encoding="utf-8") as file:
-        reader = csv.DictReader(file)
-        missing = [f for f in FIELDS if f not in (reader.fieldnames or [])]
+
+    valid = []
+    errors = []
+    seen_ids = set()
+    with path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+
+        # 1. Required columns
+        missing = [name for name in FIELDS if name not in (reader.fieldnames or [])]
         if missing:
             return [], [f"{path.name}: missing column(s): {', '.join(missing)}."]
+
         for row_number, row in enumerate(reader, start=2):
-            if None in row:  # DictReader stores surplus values under the key None
+            # 2. Extra values: an unquoted comma such as 12,50 splits one value in two
+            if None in row:
                 errors.append(f"Row {row_number}: has more columns than the header "
                               "(unquoted comma, e.g. '12,50'? use 12.50).")
                 continue
+            # 3. Types, ranges and allowed values (checked inside Transaction)
             try:
-                valid.append(transaction_from_row(row, row_number))
-            except ValidationError as error:
-                errors.append(str(error))
+                transaction = Transaction.from_dict(row)
+            except ValueError as error:
+                errors.append(f"Row {row_number}: {error}")
+                continue
+            # 4. Duplicate ids
+            if transaction.id in seen_ids:
+                errors.append(f"Row {row_number}: duplicate id {transaction.id}.")
+                continue
+            seen_ids.add(transaction.id)
+            valid.append(transaction)
     return valid, errors
 
 
 def save(path: Path, transactions: list[Transaction]) -> None:
-    """Write all transactions atomically.
+    """Write all transactions safely: write a temporary file, then replace the real one.
 
-    We write to a temporary file and then swap it in with os.replace, so a crash
-    mid-write leaves the old file intact. The file always holds a complete state.
+    If the program stops mid-write, the old file is still complete.
     """
-    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    with open(temp, "w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=FIELDS)
+    temp_path = path.parent / (path.name + ".tmp")
+    with temp_path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDS)
         writer.writeheader()
-        for t in transactions:
-            writer.writerow(t.to_row())
-    os.replace(temp, path)
+        for transaction in transactions:
+            writer.writerow(transaction.to_dict())
+    temp_path.replace(path)

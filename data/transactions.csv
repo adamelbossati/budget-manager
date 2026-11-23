@@ -1,6 +1,0 @@
-id,date,kind,category,amount,currency
-T001,2026-09-01,income,salary,1200.00,EUR
-T002,2026-09-02,expense,rent,650.00,EUR
-T003,2026-09-04,expense,food,18.50,EUR
-T004,2026-09-11,income,freelance,300.00,USD
-T005,2026-09-12,expense,utilities,45.30,EUR

@@ -1,74 +1,88 @@
-"""Boundary checks. All rules live here so every entry point applies the same ones."""
-
-import re
+"""Boundary checks. Each function cleans one raw value or raises ValueError."""
 from datetime import date
 
-from .models import KINDS, CATEGORIES, CURRENCIES, Transaction
+
+# Controlled vocabularies. Anything outside these sets is rejected, never guessed.
+KINDS = {"expense", "income"}
+CATEGORIES = {"food", "rent", "transport", "utilities", "entertainment",
+              "health", "education", "salary", "freelance", "other"}
+CURRENCIES = {"EUR", "USD", "GBP"}
 
 
-class ValidationError(ValueError):
-    """Raised with a message the user can act on."""
+def check_id(raw: str) -> str:
+    """Return a clean id like "T001".
 
-
-ID_PATTERN = re.compile(r"^T\d{3,}$")
-
-
-def _clean(value) -> str:
-    """Strip surrounding spaces. Missing values become an empty string."""
-    return "" if value is None else str(value).strip()
-
-
-def make_transaction(id, date_text, kind, category, amount, currency) -> Transaction:
-    """Validate raw inputs and return a Transaction, or raise ValidationError.
-
-    Only harmless cleaning happens: trimming spaces and normalising case.
-    Ambiguous data (e.g. "12,50" or "-5") is rejected, not silently fixed.
+    Raises:
+        ValueError: If the id is not "T" followed by digits.
     """
-    id = _clean(id)
-    if not ID_PATTERN.match(id):
-        raise ValidationError(f"id must look like T001, got '{id}'.")
+    text = raw.strip()
+    if not (text.startswith("T") and text[1:].isdigit()):
+        raise ValueError(f"id must look like T001, got '{text}'.")
+    return text
 
-    date_text = _clean(date_text)
+
+def check_date(raw: str) -> str:
+    """Return the date as ISO text (YYYY-MM-DD).
+
+    Raises:
+        ValueError: If the text is not a real ISO date.
+    """
+    text = raw.strip()
     try:
-        parsed = date.fromisoformat(date_text)
+        return date.fromisoformat(text).isoformat()
     except ValueError:
-        raise ValidationError(f"date must be YYYY-MM-DD, got '{date_text}'.")
-    if len(date_text) != 10:  # Reject other formats Python may accept, e.g. 20260904
-        raise ValidationError(f"date must be YYYY-MM-DD, got '{date_text}'.")
+        raise ValueError(f"date must be YYYY-MM-DD, got '{text}'.")
 
-    kind = _clean(kind).lower()
-    if kind not in KINDS:
-        raise ValidationError(f"kind must be one of {sorted(KINDS)}, got '{kind}'.")
 
-    category = _clean(category).lower()
-    if category not in CATEGORIES:
-        raise ValidationError(
-            f"unknown category '{category}'. Allowed: {', '.join(sorted(CATEGORIES))}.")
+def check_kind(raw: str) -> str:
+    """Return "expense" or "income".
 
-    amount_text = _clean(amount)
+    Raises:
+        ValueError: If the kind is not allowed.
+    """
+    text = raw.strip().lower()
+    if text not in KINDS:
+        raise ValueError(f"kind must be expense or income, got '{text}'.")
+    return text
+
+
+def check_category(raw: str) -> str:
+    """Return a category from the allowed list.
+
+    Raises:
+        ValueError: If the category is unknown. Unknown values are never mapped to "other".
+    """
+    text = raw.strip().lower()
+    if text not in CATEGORIES:
+        allowed = ", ".join(sorted(CATEGORIES))
+        raise ValueError(f"unknown category '{text}'. Allowed: {allowed}.")
+    return text
+
+
+def check_amount(raw: str) -> float:
+    """Return the amount as a positive float.
+
+    Raises:
+        ValueError: If the text is not a number or is not greater than 0.
+    """
+    text = str(raw).strip()
     try:
-        value = float(amount_text)
+        value = float(text)
     except ValueError:
-        raise ValidationError(f"amount must be a number like 18.50, got '{amount_text}'.")
-    if value != value or value in (float("inf"), float("-inf")):  # NaN / infinity
-        raise ValidationError(f"amount must be a finite number, got '{amount_text}'.")
+        raise ValueError(f"amount must be a number like 18.50, got '{text}'.")
     if value <= 0:
-        raise ValidationError("amount must be > 0.")
-    if round(value, 2) != value:
-        raise ValidationError(f"amount can have at most 2 decimals, got '{amount_text}'.")
-
-    currency = _clean(currency).upper()
-    if currency not in CURRENCIES:
-        raise ValidationError(
-            f"currency must be one of {', '.join(sorted(CURRENCIES))}, got '{currency}'.")
-
-    return Transaction(id, parsed.isoformat(), kind, category, value, currency)
+        raise ValueError("amount must be > 0.")
+    return value
 
 
-def transaction_from_row(row: dict, row_number: int) -> Transaction:
-    """Validate one CSV row. Errors are prefixed with the row number."""
-    try:
-        return make_transaction(row.get("id"), row.get("date"), row.get("kind"),
-                                row.get("category"), row.get("amount"), row.get("currency"))
-    except ValidationError as error:
-        raise ValidationError(f"Row {row_number}: {error}") from None
+def check_currency(raw: str) -> str:
+    """Return an upper-case currency code from the list.
+
+    Raises:
+        ValueError: If the currency is not allowed.
+    """
+    text = raw.strip().upper()
+    if text not in CURRENCIES:
+        allowed = ", ".join(sorted(CURRENCIES))
+        raise ValueError(f"currency must be one of {allowed}, got '{text}'.")
+    return text

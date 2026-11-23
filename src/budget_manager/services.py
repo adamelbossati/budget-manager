@@ -1,73 +1,49 @@
-"""Budget logic: add, undo, import, filter, summarise.
+"""Budget logic. Works on objects in memory: no files, no input(), no print()."""
 
-The service takes a file path, but every read/write goes through storage.py,
-and nothing here prints or prompts. That keeps it testable without a terminal.
-"""
-
-from collections import defaultdict
-from datetime import date
-from pathlib import Path
-
-from . import storage
-from .models import Transaction
-from .validation import ValidationError, make_transaction
+from budget_manager.models import Transaction
 
 
-class BudgetService:
-    def __init__(self, path: Path):
-        self.path = Path(path)
-        self.transactions, errors = storage.read_rows(self.path)
-        if errors:
-            # The store is written only by us, so a bad row means corruption or a
-            # manual edit. Refuse to continue instead of silently dropping data.
-            raise ValidationError(
-                f"Data file {self.path} has invalid rows:\n  " + "\n  ".join(errors))
+class Budget:
+    """A Budget has a list of Transactions (composition)."""
 
-    def _next_id(self) -> str:
-        numbers = [int(t.id[1:]) for t in self.transactions]
-        return f"T{max(numbers, default=0) + 1:03d}"
+    def __init__(self, transactions: list[Transaction]) -> None:
+        self._transactions = list(transactions)
 
-    def add(self, kind, category, amount, currency="EUR", date_text=None) -> Transaction:
-        """Validate, append and save. Returns the new transaction."""
-        date_text = date_text or date.today().isoformat()
-        t = make_transaction(self._next_id(), date_text, kind, category, amount, currency)
-        self.transactions.append(t)
-        storage.save(self.path, self.transactions)
-        return t
+    def all(self) -> list[Transaction]:
+        """Return a copy, so callers cannot change the internal list."""
+        return list(self._transactions)
+
+    def next_id(self) -> str:
+        """Return the next free id, e.g. "T004" when the highest is T003."""
+        if not self._transactions:
+            return "T001"
+        highest = max(int(t.id[1:]) for t in self._transactions)
+        return f"T{highest + 1:03d}"
+
+    def add(self, date: str, kind: str, category: str,
+            amount: str, currency: str = "EUR") -> Transaction:
+        """Create a validated Transaction with a new id and add it.
+
+        Raises:
+            ValueError: If any field is invalid (nothing is added).
+        """
+        transaction = Transaction(self.next_id(), date, kind, category, amount, currency)
+        self._transactions.append(transaction)
+        return transaction
 
     def undo_last(self) -> Transaction:
-        """Remove the most recently added transaction and save immediately.
+        """Remove and return the most recent transaction.
 
-        Because state is always reloaded from disk, undo works the same after a
-        restart or crash: it removes the last row in the file, never a ghost.
+        Raises:
+            ValueError: If there is nothing to undo.
         """
-        if not self.transactions:
-            raise ValidationError("nothing to undo: there are no transactions.")
-        removed = self.transactions.pop()
-        storage.save(self.path, self.transactions)
-        return removed
+        if not self._transactions:
+            raise ValueError("nothing to undo: there are no transactions.")
+        return self._transactions.pop()
 
-    def import_csv(self, source: Path) -> tuple[list[Transaction], list[str]]:
-        """Import rows from another CSV. Valid rows get new IDs; invalid rows are reported.
-
-        Policy: a partial import is allowed, but every rejected row is listed
-        with its row number so nothing disappears silently.
-        """
-        if not Path(source).exists():
-            raise ValidationError(f"file not found: {source}")
-        rows, errors = storage.read_rows(Path(source))
-        added = []
-        for row in rows:
-            t = make_transaction(self._next_id(), row.date, row.kind, row.category,
-                                 row.amount, row.currency)
-            self.transactions.append(t)
-            added.append(t)
-        if added:
-            storage.save(self.path, self.transactions)
-        return added, errors
-
-    def filter(self, kind=None, category=None) -> list[Transaction]:
-        result = self.transactions
+    def filter(self, kind: str | None = None, category: str | None = None) -> list[Transaction]:
+        """Return transactions matching the given kind and/or category."""
+        result = self._transactions
         if kind:
             result = [t for t in result if t.kind == kind.lower()]
         if category:
@@ -75,21 +51,28 @@ class BudgetService:
         return result
 
     def summary(self) -> dict:
-        """Totals per currency. Currencies are never mixed (no exchange rates in R1)."""
-        report = defaultdict(lambda: {"income": 0.0, "expense": 0.0,
-                                      "by_category": defaultdict(float)})
-        for t in self.transactions:
-            cur = report[t.currency]
-            cur[t.kind] += t.amount
-            if t.kind == "expense":
-                cur["by_category"][t.category] += t.amount
-        result = {}
-        for currency, data in sorted(report.items()):
-            result[currency] = {
-                "income": round(data["income"], 2),
-                "expense": round(data["expense"], 2),
-                "balance": round(data["income"] - data["expense"], 2),
-                "by_category": {k: round(v, 2) for k, v in
-                                sorted(data["by_category"].items(), key=lambda kv: -kv[1])},
+        """Return income, expense, balance and expenses by category, per currency.
+
+        Currencies are never added together (no exchange rates in Release 1).
+        """
+        currencies = sorted({t.currency for t in self._transactions})
+        report = {}
+        for currency in currencies:
+            items = [t for t in self._transactions if t.currency == currency]
+            income = sum(t.amount for t in items if t.kind == "income")
+            expense = sum(t.amount for t in items if t.kind == "expense")
+            balance = sum(t.signed_amount for t in items)
+
+            by_category = {}
+            for t in items:
+                if t.kind == "expense":
+                    by_category[t.category] = by_category.get(t.category, 0) + t.amount
+            ranked = sorted(by_category.items(), key=lambda pair: pair[1], reverse=True)
+
+            report[currency] = {
+                "income": round(income, 2),
+                "expense": round(expense, 2),
+                "balance": round(balance, 2),
+                "by_category": {name: round(total, 2) for name, total in ranked},
             }
-        return result
+        return report

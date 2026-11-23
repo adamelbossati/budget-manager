@@ -1,51 +1,52 @@
-"""Command-line interface. Only parses input and prints output; logic lives in services.py.
+"""Command-line interface: parses arguments, calls the other layers, prints results.
 
-Examples (run from the project folder):
-    python budget.py add expense food 18.50
-    python budget.py add income salary 1200 --date 2026-09-01
-    python budget.py list --kind expense
-    python budget.py summary
-    python budget.py import data/sample_transactions.csv
-    python budget.py undo
+Examples (from the project folder):
+    uv run python -m budget_manager.cli add expense food 18.50
+    uv run python -m budget_manager.cli list --kind expense
+    uv run python -m budget_manager.cli summary
+    uv run python -m budget_manager.cli import data/sample_transactions.csv
+    uv run python -m budget_manager.cli undo
 """
 
 import argparse
 import sys
+from datetime import date
 from pathlib import Path
 
-from .models import CATEGORIES, CURRENCIES, KINDS
-from .services import BudgetService
-from .validation import ValidationError
+from budget_manager import storage
+from budget_manager.services import Budget
 
-DEFAULT_FILE = Path("data/transactions.csv")
+DATA_FILE = Path("data") / "transactions.csv"
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Define the commands and their arguments."""
     parser = argparse.ArgumentParser(description="Personal budget manager (Release 1)")
-    parser.add_argument("--file", default=DEFAULT_FILE, type=Path,
-                        help=f"data file to use (default: {DEFAULT_FILE})")
+    parser.add_argument("--file", type=Path, default=DATA_FILE,
+                        help="data file to use (default: data/transactions.csv)")
     commands = parser.add_subparsers(dest="command", required=True)
 
     add = commands.add_parser("add", help="add a transaction")
-    add.add_argument("kind", help=" | ".join(sorted(KINDS)))
-    add.add_argument("category", help=", ".join(sorted(CATEGORIES)))
+    add.add_argument("kind", help="expense or income")
+    add.add_argument("category", help="e.g. food, rent, salary")
     add.add_argument("amount", help="positive number, e.g. 18.50")
-    add.add_argument("--currency", default="EUR", help=", ".join(sorted(CURRENCIES)))
-    add.add_argument("--date", help="YYYY-MM-DD (default: today)")
+    add.add_argument("--currency", default="EUR", help="EUR, USD or GBP")
+    add.add_argument("--date", default=date.today().isoformat(), help="YYYY-MM-DD")
 
-    lst = commands.add_parser("list", help="list transactions")
-    lst.add_argument("--kind")
-    lst.add_argument("--category")
+    list_cmd = commands.add_parser("list", help="list transactions")
+    list_cmd.add_argument("--kind")
+    list_cmd.add_argument("--category")
 
     commands.add_parser("summary", help="totals and balance per currency")
     commands.add_parser("undo", help="remove the last transaction")
 
-    imp = commands.add_parser("import", help="import transactions from a CSV")
-    imp.add_argument("source", type=Path)
+    import_cmd = commands.add_parser("import", help="import transactions from a CSV")
+    import_cmd.add_argument("source", type=Path)
     return parser
 
 
-def print_table(transactions) -> None:
+def print_table(transactions: list) -> None:
+    """Print transactions as aligned columns."""
     if not transactions:
         print("No transactions.")
         return
@@ -54,42 +55,57 @@ def print_table(transactions) -> None:
         print(f"{t.id:<6}{t.date:<12}{t.kind:<9}{t.category:<15}{t.amount:>10.2f} {t.currency}")
 
 
-def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+def print_summary(report: dict) -> None:
+    """Print totals per currency and expenses by category."""
+    if not report:
+        print("No transactions.")
+    for currency, data in report.items():
+        print(f"[{currency}] income {data['income']:.2f} | "
+              f"expense {data['expense']:.2f} | balance {data['balance']:.2f}")
+        for category, total in data["by_category"].items():
+            print(f"    {category:<15}{total:>10.2f}")
+
+
+def main() -> int:
+    """Run one command. Returns 0 on success, 1 on error."""
+    args = build_parser().parse_args()
     try:
-        service = BudgetService(args.file)
+        transactions, errors = storage.load(args.file)
+        if errors:
+            # Our own data file should never contain bad rows: stop instead of losing data.
+            raise ValueError(f"{args.file} has invalid rows:\n  " + "\n  ".join(errors))
+        budget = Budget(transactions)
 
         if args.command == "add":
-            t = service.add(args.kind, args.category, args.amount, args.currency, args.date)
+            t = budget.add(args.date, args.kind, args.category, args.amount, args.currency)
+            storage.save(args.file, budget.all())
             print(f"Added {t.id}: {t.kind} {t.amount:.2f} {t.currency} ({t.category}) on {t.date}")
 
         elif args.command == "list":
-            print_table(service.filter(args.kind, args.category))
+            print_table(budget.filter(args.kind, args.category))
 
         elif args.command == "summary":
-            report = service.summary()
-            if not report:
-                print("No transactions.")
-            for currency, data in report.items():
-                print(f"[{currency}] income {data['income']:.2f} | "
-                      f"expense {data['expense']:.2f} | balance {data['balance']:.2f}")
-                for category, total in data["by_category"].items():
-                    print(f"    {category:<15}{total:>10.2f}")
+            print_summary(budget.summary())
 
         elif args.command == "undo":
-            t = service.undo_last()
+            t = budget.undo_last()
+            storage.save(args.file, budget.all())  # the file always matches the true state
             print(f"Removed {t.id}: {t.kind} {t.amount:.2f} {t.currency} ({t.category})")
 
         elif args.command == "import":
-            added, errors = service.import_csv(args.source)
-            print(f"Imported {len(added)} transaction(s).")
-            if errors:
-                print(f"Rejected {len(errors)} row(s):")
-                for message in errors:
+            if not args.source.exists():
+                raise ValueError(f"file not found: {args.source}")
+            rows, rejected = storage.load(args.source)
+            for row in rows:  # each row gets a new id in our budget
+                budget.add(row.date, row.kind, row.category, row.amount, row.currency)
+            storage.save(args.file, budget.all())
+            print(f"Imported {len(rows)} transaction(s).")
+            if rejected:
+                print(f"Rejected {len(rejected)} row(s):")
+                for message in rejected:
                     print(f"  {message}")
 
-    except ValidationError as error:
-        # Actionable message, no traceback.
+    except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 0
