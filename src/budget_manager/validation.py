@@ -60,16 +60,19 @@ def check_category(raw: str) -> str:
 
 
 def check_amount(raw: str) -> float:
-    """Return the amount as a positive float.
+    """Return the amount as a positive, finite float.
 
     Raises:
-        ValueError: If the text is not a number or is not greater than 0.
+        ValueError: If the text is not a number, is not finite (nan, inf)
+            or is not greater than 0.
     """
     text = str(raw).strip()
     try:
         value = float(text)
     except ValueError:
         raise ValueError(f"amount must be a number like 18.50, got '{text}'.")
+    if value != value or value == float("inf") or value == float("-inf"):
+        raise ValueError(f"amount must be a finite number, got '{text}'.")
     if value <= 0:
         raise ValueError("amount must be > 0.")
     return value

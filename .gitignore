@@ -12,3 +12,4 @@ wheels/
 *.tmp
 data/transactions.csv
 data/test_transactions.csv
+reports/test_output/

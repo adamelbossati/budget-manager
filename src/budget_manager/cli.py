@@ -6,6 +6,11 @@ Examples (from the project folder):
     uv run python -m budget_manager.cli summary
     uv run python -m budget_manager.cli import data/sample_transactions.csv
     uv run python -m budget_manager.cli undo
+
+Release 2 (pandas analysis of any transactions CSV; the file is only read):
+    uv run python -m budget_manager.cli analyse data/sample_valid.csv
+    uv run python -m budget_manager.cli filter data/sample_valid.csv --month 2026-10 --category food
+    uv run python -m budget_manager.cli export data/sample_valid.csv --out-dir reports
 """
 
 import argparse
@@ -13,7 +18,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from budget_manager import storage
+import pandas as pd
+
+from budget_manager import analysis, quality, storage
 from budget_manager.services import Budget
 
 DATA_FILE = Path("data") / "transactions.csv"
@@ -21,7 +28,7 @@ DATA_FILE = Path("data") / "transactions.csv"
 
 def build_parser() -> argparse.ArgumentParser:
     """Define the commands and their arguments."""
-    parser = argparse.ArgumentParser(description="Personal budget manager (Release 1)")
+    parser = argparse.ArgumentParser(description="Personal budget manager (Release 2)")
     parser.add_argument("--file", type=Path, default=DATA_FILE,
                         help="data file to use (default: data/transactions.csv)")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -42,6 +49,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     import_cmd = commands.add_parser("import", help="import transactions from a CSV")
     import_cmd.add_argument("source", type=Path)
+
+    # Release 2: pandas analysis
+    analyse_cmd = commands.add_parser("analyse", help="data quality report and summaries")
+    analyse_cmd.add_argument("source", type=Path, help="transactions CSV to analyse")
+    analyse_cmd.add_argument("--month", help="only this year-month, e.g. 2026-09")
+    analyse_cmd.add_argument("--category", help="only this category, e.g. food")
+
+    filter_cmd = commands.add_parser("filter", help="show transactions for a month and/or category")
+    filter_cmd.add_argument("source", type=Path)
+    filter_cmd.add_argument("--month", help="year-month, e.g. 2026-09")
+    filter_cmd.add_argument("--category", help="e.g. food")
+
+    export_cmd = commands.add_parser("export", help="write monthly summary and category ranking CSVs")
+    export_cmd.add_argument("source", type=Path)
+    export_cmd.add_argument("--out-dir", type=Path, default=Path("reports"),
+                            help="folder for the reports (default: reports)")
     return parser
 
 
@@ -66,10 +89,80 @@ def print_summary(report: dict) -> None:
             print(f"    {category:<15}{total:>10.2f}")
 
 
+def print_frame(title: str, frame: pd.DataFrame) -> None:
+    """Print a titled DataFrame without its index."""
+    print(f"\n== {title} ==")
+    if frame.shape[0] == 0:
+        print("(no rows)")
+    else:
+        print(frame.to_string(index=False))
+
+
+def load_valid(source: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Read a CSV, split valid/invalid rows and add derived columns to the valid ones.
+
+    Raises:
+        ValueError: If there are no valid transactions to analyse.
+    """
+    raw = storage.read_frame(source)
+    valid, invalid = quality.split_valid(raw)
+    print(f"{source}: {raw.shape[0]} row(s) read, {valid.shape[0]} valid, "
+          f"{invalid.shape[0]} invalid (the file itself is not changed).")
+    if invalid.shape[0] > 0:
+        print("\n== Invalid rows (excluded from the analysis) ==")
+        for position in range(invalid.shape[0]):
+            problem = invalid.iloc[position]
+            print(f"Row {problem['row']} ({problem['id']}): {problem['reason']}")
+    if valid.shape[0] == 0:
+        raise ValueError("no valid transactions to analyse.")
+    return analysis.add_columns(valid), invalid
+
+
+def run_analysis(args: argparse.Namespace) -> None:
+    """Handle the Release 2 commands: analyse, filter and export."""
+    df, invalid = load_valid(args.source)
+
+    if args.command == "analyse":
+        df = analysis.filter_transactions(df, args.month, args.category)
+        if args.month or args.category:
+            print(f"Filter: month={args.month or 'all'}, category={args.category or 'all'}")
+        if df.shape[0] == 0:
+            print("No transactions match the filter.")
+            return
+        print_frame("Overview (per currency)", analysis.overview(df))
+        print_frame("Monthly summary", analysis.monthly_summary(df))
+        print_frame("Expense ranking (share_pct = % of total expenses in that currency)",
+                    analysis.category_ranking(df))
+
+    elif args.command == "filter":
+        selected = analysis.filter_transactions(df, args.month, args.category)
+        print(f"Filter: month={args.month or 'all'}, category={args.category or 'all'}")
+        if selected.shape[0] == 0:
+            print("No transactions match the filter.")
+            return
+        columns = ["id", "date", "kind", "category", "amount", "currency"]
+        print_frame("Matching transactions", selected[columns])
+        print_frame("Totals (per currency)", analysis.overview(selected))
+
+    elif args.command == "export":
+        reports = {
+            storage.EXPORT_NAMES[0]: analysis.monthly_summary(df),
+            storage.EXPORT_NAMES[1]: analysis.category_ranking(df),
+        }
+        for name, frame in reports.items():
+            target = args.out_dir / name
+            storage.export_frame(frame, target, args.source)
+            print(f"Wrote {target} ({frame.shape[0]} rows)")
+
+
 def main() -> int:
     """Run one command. Returns 0 on success, 1 on error."""
     args = build_parser().parse_args()
     try:
+        if args.command in ("analyse", "filter", "export"):
+            run_analysis(args)
+            return 0
+
         transactions, errors = storage.load(args.file)
         if errors:
             # Our own data file should never contain bad rows: stop instead of losing data.
@@ -105,7 +198,7 @@ def main() -> int:
                 for message in rejected:
                     print(f"  {message}")
 
-    except ValueError as error:
+    except (ValueError, FileNotFoundError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 0

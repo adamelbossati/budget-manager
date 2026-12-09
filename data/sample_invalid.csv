@@ -1,0 +1,15 @@
+id,date,kind,category,amount,currency
+T101,2026-09-01,income,salary,1200.00,EUR
+T102,2026-09-03,expense,food,25.00,EUR
+T103,2026-02-30,expense,food,10.00,EUR
+T104,09/07/2026,expense,transport,10.00,EUR
+T105,2026-09-05,expense,food,-12.00,EUR
+T106,2026-09-06,expense,food,0,EUR
+T107,2026-09-07,expense,food,inf,EUR
+T108,2026-09-08,expense,food,"12,50",EUR
+T109,2026-09-09,expense,gadgets,40.00,EUR
+T110,2026-09-10,expense,food,15.00,JPY
+T111,2026-09-11,expense,,20.00,EUR
+T112,2026-09-12,refund,other,5.00,EUR
+T102,2026-09-13,expense,rent,650.00,EUR
+T113,2026-09-14,expense,transport,9.99,EUR
