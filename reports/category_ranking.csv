@@ -1,0 +1,9 @@
+currency,category,expenses,transactions,denominator,share_pct
+EUR,rent,1950.0,3,2771.5,70.4
+EUR,food,266.5,5,2771.5,9.6
+EUR,utilities,245.0,3,2771.5,8.8
+EUR,education,120.0,1,2771.5,4.3
+EUR,transport,90.0,3,2771.5,3.2
+EUR,entertainment,60.0,2,2771.5,2.2
+EUR,health,40.0,1,2771.5,1.4
+USD,(no expenses),0.0,0,0.0,N/A
